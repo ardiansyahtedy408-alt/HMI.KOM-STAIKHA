@@ -1,0 +1,688 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { createClient } from '@supabase/supabase-js';
+import { 
+  Home, Newspaper, Users, BookOpen, Info, Settings, 
+  ChevronLeft, Plus, Edit, Trash2, Image as ImageIcon,
+  ExternalLink, UserCircle, Calendar, Upload, AlertTriangle,
+  Save, X, CheckCircle, MapPin, Phone, Book
+} from 'lucide-react';
+
+/* ====================================================================
+  [BAGIAN 1: KONFIGURASI & KONEKSI SUPABASE]
+==================================================================== */
+
+// Mengambil environment variables (Vite standard)
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+// Inisialisasi Client
+export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+
+/* ====================================================================
+  [BAGIAN 2: LOGIKA STORAGE & DATABASE]
+==================================================================== */
+
+/**
+ * Fungsi untuk upload gambar ke Supabase Storage
+ * @param {File} file - Objek file dari input
+ * @param {string} folder - Nama folder ('berita' atau 'pengurus')
+ */
+export async function uploadImage(file, folder) {
+  if (!file) return null;
+  
+  const fileExt = file.name.split(".").pop();
+  const fileName = `${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
+  const filePath = `${folder}/${fileName}`;
+
+  // Upload ke bucket 'hmi-images'
+  const { error: uploadError } = await supabase.storage
+    .from("hmi-images")
+    .upload(filePath, file);
+
+  if (uploadError) throw uploadError;
+
+  // Dapatkan Public URL
+  const { data } = supabase.storage
+    .from("hmi-images")
+    .getPublicUrl(filePath);
+
+  return data.publicUrl;
+}
+
+/* ====================================================================
+  [BAGIAN 3: KOMPONEN UTAMA APLIKASI]
+==================================================================== */
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('beranda');
+  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  
+  // State Data Kolektif
+  const [data, setData] = useState({
+    berita: [],
+    pengurus: [],
+    pustaka: [],
+    konten: {}
+  });
+
+  // Fungsi Fetch Semua Data secara Realtime/Sekaligus
+  const fetchAllData = async () => {
+    setIsLoading(true);
+    try {
+      const [rBerita, rPengurus, rPustaka, rKonten] = await Promise.all([
+        supabase.from('berita').select('*').order('tanggal', { ascending: false }),
+        supabase.from('pengurus').select('*').order('nama', { ascending: true }),
+        supabase.from('pustaka').select('*'),
+        supabase.from('konten').select('*')
+      ]);
+
+      // Mapping konten ke objek berdasarkan kategori
+      const kontenObj = {};
+      rKonten.data?.forEach(item => { 
+        kontenObj[item.kategori] = item.isi;
+      });
+
+      setData({
+        berita: rBerita.data || [],
+        pengurus: rPengurus.data || [],
+        pustaka: rPustaka.data || [],
+        konten: kontenObj
+      });
+    } catch (err) {
+      console.error("Gagal sinkronisasi data:", err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchAllData();
+  }, []);
+
+  // Proteksi jika environment variables belum diset
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return <EnvErrorView />;
+  }
+
+  return (
+    <div className="flex flex-col h-screen w-full max-w-md mx-auto bg-gray-50 shadow-2xl relative overflow-hidden font-sans">
+      {/* Header Statis */}
+      <header className="bg-green-700 text-white p-5 shadow-md z-20 flex justify-between items-center">
+        <div>
+          <h1 className="text-lg font-black tracking-tighter leading-none">HMI KHARISMA</h1>
+          <p className="text-[9px] font-bold opacity-70 tracking-widest uppercase">STAI Kharisma Cicurug</p>
+        </div>
+        {isAdminLoggedIn && (
+          <div className="bg-green-500 px-3 py-1 rounded-full text-[8px] font-black uppercase tracking-widest animate-pulse border border-green-400">Admin Mode</div>
+        )}
+      </header>
+
+      {/* Area Konten Utama */}
+      <main className="flex-1 overflow-y-auto pb-24 bg-white">
+        {isLoading ? (
+          <LoadingState />
+        ) : (
+          <div className="animate-in fade-in duration-500 h-full">
+            {activeTab === 'beranda' && <ScreenBeranda data={data} setTab={setActiveTab} />}
+            {activeTab === 'berita' && <ScreenBerita berita={data.berita} />}
+            {activeTab === 'organisasi' && <ScreenOrganisasi pengurus={data.pengurus} konten={data.konten} />}
+            {activeTab === 'pustaka' && <ScreenPustaka pustaka={data.pustaka} />}
+            {activeTab === 'admin' && (
+              <ScreenAdmin 
+                data={data} 
+                loggedIn={isAdminLoggedIn} 
+                setLoggedIn={setIsAdminLoggedIn} 
+                refresh={fetchAllData} 
+              />
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Navigasi Bawah */}
+      <nav className="absolute bottom-0 w-full bg-white border-t flex justify-around p-3 pb-8 shadow-[0_-10px_20px_rgba(0,0,0,0.05)] z-20">
+        <NavItem id="beranda" icon={<Home size={22} />} label="Home" active={activeTab} set={setActiveTab} />
+        <NavItem id="berita" icon={<Newspaper size={22} />} label="Berita" active={activeTab} set={setActiveTab} />
+        <NavItem id="organisasi" icon={<Users size={22} />} label="Profil" active={activeTab} set={setActiveTab} />
+        <NavItem id="pustaka" icon={<BookOpen size={22} />} label="Pustaka" active={activeTab} set={setActiveTab} />
+        <NavItem id="admin" icon={<Settings size={22} />} label="Admin" active={activeTab} set={setActiveTab} />
+      </nav>
+    </div>
+  );
+}
+
+/* --- SUB KOMPONEN UI --- */
+
+function NavItem({ id, icon, label, active, set }) {
+  const isAct = active === id;
+  return (
+    <button onClick={() => set(id)} className={`flex flex-col items-center gap-1.5 transition-all duration-300 ${isAct ? 'text-green-700 scale-110' : 'text-gray-300 hover:text-green-600'}`}>
+      <div className={`p-1 ${isAct ? 'bg-green-50 rounded-xl' : ''}`}>{icon}</div>
+      <span className={`text-[9px] font-black uppercase tracking-tighter ${isAct ? 'opacity-100' : 'opacity-60'}`}>{label}</span>
+    </button>
+  );
+}
+
+function LoadingState() {
+  return (
+    <div className="flex flex-col items-center justify-center h-full gap-4">
+      <div className="w-10 h-10 border-4 border-green-700 border-t-transparent rounded-full animate-spin"></div>
+      <p className="text-gray-400 text-[10px] font-black uppercase tracking-[0.3em]">Sinkronisasi Data...</p>
+    </div>
+  );
+}
+
+function EnvErrorView() {
+  return (
+    <div className="h-screen flex flex-col items-center justify-center p-10 text-center bg-white">
+      <div className="bg-red-50 p-8 rounded-[50px] mb-8 animate-bounce">
+        <AlertTriangle size={64} className="text-red-500" />
+      </div>
+      <h1 className="text-2xl font-black mb-4 uppercase tracking-tighter">Konfigurasi Hilang</h1>
+      <p className="text-gray-500 text-sm leading-relaxed mb-8 font-medium">
+        Aplikasi tidak dapat mendeteksi kredensial Supabase. Pastikan variabel lingkungan <code className="bg-gray-100 px-1 rounded text-red-600">VITE_SUPABASE_URL</code> telah disetel di Vercel.
+      </p>
+      <button onClick={() => window.location.reload()} className="px-10 py-4 bg-gray-900 text-white rounded-3xl font-black text-xs uppercase tracking-widest hover:bg-black transition-all">
+        Periksa Ulang
+      </button>
+    </div>
+  );
+}
+
+/* --- SCREENS --- */
+
+function ScreenBeranda({ data, setTab }) {
+  return (
+    <div className="p-6 space-y-8">
+      {/* Hero Card */}
+      <div className="bg-gradient-to-br from-green-800 to-green-600 rounded-[45px] p-10 text-white shadow-2xl relative overflow-hidden group">
+        <div className="relative z-10">
+          <h2 className="text-4xl font-black italic mb-3 tracking-tighter group-hover:skew-x-2 transition-transform">YAKUSA!</h2>
+          <p className="text-sm text-green-50 opacity-90 leading-relaxed font-bold max-w-[200px]">
+            Iman, Ilmu, Amal.<br/>Komisariat STAI Kharisma Cicurug.
+          </p>
+        </div>
+        <div className="absolute -right-10 -bottom-10 opacity-10 rotate-12">
+          <Settings size={200} />
+        </div>
+      </div>
+
+      {/* Stats/Quick Info */}
+      <div className="grid grid-cols-2 gap-4">
+        <div className="bg-gray-50 p-6 rounded-[35px] border border-gray-100">
+           <span className="block text-2xl font-black text-green-700">{data.berita.length}</span>
+           <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">Total Warta</span>
+        </div>
+        <div className="bg-gray-50 p-6 rounded-[35px] border border-gray-100">
+           <span className="block text-2xl font-black text-green-700">{data.pengurus.length}</span>
+           <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">Pengurus</span>
+        </div>
+      </div>
+
+      {/* Latest News Preview */}
+      <section>
+        <div className="flex justify-between items-center mb-6">
+          <h3 className="font-black text-gray-800 text-xs uppercase tracking-[0.2em]">Warta Terkini</h3>
+          <button onClick={() => setTab('berita')} className="text-[10px] text-green-700 font-black uppercase tracking-widest bg-green-50 px-4 py-1.5 rounded-full">Arsip</button>
+        </div>
+        <div className="space-y-4">
+          {data.berita.slice(0, 3).map(b => (
+            <div key={b.id} onClick={() => setTab('berita')} className="bg-white rounded-[30px] overflow-hidden border border-gray-100 shadow-sm flex h-28 active:scale-95 transition-all">
+              <img src={b.gambar} className="w-28 h-full object-cover" alt="thumb" />
+              <div className="p-4 flex-1 flex flex-col justify-center">
+                <h4 className="text-[13px] font-black line-clamp-2 leading-tight text-gray-800 uppercase tracking-tighter">{b.judul}</h4>
+                <p className="text-[9px] text-gray-400 mt-3 font-bold uppercase tracking-widest flex items-center gap-2">
+                   <Calendar size={10} className="text-green-600"/> {new Date(b.tanggal).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ScreenBerita({ berita }) {
+  const [selected, setSelected] = useState(null);
+
+  if (selected) return (
+    <div className="animate-in slide-in-from-right duration-300 min-h-full bg-white relative z-30 pb-28">
+      <button onClick={() => setSelected(null)} className="fixed top-6 left-6 p-4 bg-white/90 backdrop-blur rounded-2xl shadow-xl text-green-700 z-40">
+        <ChevronLeft size={20} />
+      </button>
+      <img src={selected.gambar} className="w-full h-80 object-cover shadow-2xl" alt="hero" />
+      <div className="p-8 -mt-10 bg-white rounded-t-[50px] relative z-10 shadow-[0_-20px_40px_rgba(0,0,0,0.1)]">
+        <div className="flex gap-4 text-[10px] text-gray-400 mb-6 uppercase tracking-widest font-black">
+          <span className="flex items-center gap-2"><UserCircle size={14} className="text-green-600"/> {selected.penulis}</span>
+          <span className="flex items-center gap-2"><Calendar size={14} className="text-green-600"/> {selected.tanggal}</span>
+        </div>
+        <h2 className="text-3xl font-black mb-8 text-gray-900 leading-[1.1] tracking-tighter uppercase">{selected.judul}</h2>
+        <div className="text-sm text-gray-600 leading-relaxed whitespace-pre-wrap text-justify font-medium">
+          {selected.isi}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="p-6 space-y-8">
+      <h2 className="text-2xl font-black border-l-8 border-green-700 pl-5 uppercase tracking-tighter text-gray-900">Kanal Berita</h2>
+      {berita.map(b => (
+        <div key={b.id} onClick={() => setSelected(b)} className="group cursor-pointer">
+          <div className="relative rounded-[45px] overflow-hidden shadow-xl aspect-[16/10] mb-4 bg-gray-100">
+            <img src={b.gambar} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700" alt="news" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/10 to-transparent flex items-end p-8">
+              <h4 className="text-white text-lg font-black line-clamp-2 leading-tight tracking-tight uppercase">{b.judul}</h4>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ScreenOrganisasi({ pengurus, konten }) {
+  const [section, setSection] = useState('struktur'); // struktur | sejarah | profil
+
+  return (
+    <div className="p-6">
+      <div className="flex gap-3 mb-8 overflow-x-auto pb-2 no-scrollbar">
+        {['struktur', 'sejarah', 'ndp', 'kontak'].map(tab => (
+          <button 
+            key={tab}
+            onClick={() => setSection(tab)}
+            className={`px-6 py-2.5 rounded-full text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all ${section === tab ? 'bg-green-700 text-white shadow-lg' : 'bg-gray-100 text-gray-400'}`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      {section === 'struktur' ? (
+        <div className="grid grid-cols-2 gap-6 animate-in fade-in duration-500">
+          {pengurus.map(p => (
+            <div key={p.id} className="bg-white p-6 rounded-[40px] border border-gray-100 shadow-md flex flex-col items-center text-center group">
+              <div className="w-24 h-24 rounded-full bg-green-50 overflow-hidden mb-5 ring-8 ring-green-600/5 group-hover:ring-green-600/20 transition-all">
+                <img src={p.foto || 'https://via.placeholder.com/150'} className="w-full h-full object-cover" alt="foto" />
+              </div>
+              <h4 className="text-[13px] font-black text-gray-800 leading-tight mb-1 uppercase tracking-tighter">{p.nama}</h4>
+              <p className="text-[10px] font-bold text-green-700 uppercase tracking-widest mb-1">{p.jabatan}</p>
+              <p className="text-[9px] text-gray-300 font-bold uppercase">{p.periode}</p>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="bg-white p-8 rounded-[40px] border border-gray-100 shadow-sm animate-in slide-in-from-bottom-4 duration-500">
+          <h3 className="text-xl font-black mb-6 uppercase tracking-tighter text-green-700 border-b-4 border-green-50 pb-2 inline-block">
+            {section}
+          </h3>
+          <p className="text-sm text-gray-600 leading-relaxed whitespace-pre-wrap font-medium">
+            {konten[section] || 'Konten belum diisi oleh admin.'}
+          </p>
+          {section === 'kontak' && (
+            <div className="mt-8 space-y-4 pt-6 border-t border-gray-50">
+               <div className="flex items-center gap-4 text-xs font-bold text-gray-500">
+                  <Phone size={16} className="text-green-600"/> {konten.kontak || '-'}
+               </div>
+               <div className="flex items-center gap-4 text-xs font-bold text-gray-500">
+                  <MapPin size={16} className="text-green-600"/> {konten.alamat || '-'}
+               </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ScreenPustaka({ pustaka }) {
+  return (
+    <div className="p-6">
+      <h2 className="text-2xl font-black border-l-8 border-green-700 pl-5 mb-10 uppercase tracking-tighter text-gray-900">Arsip Pustaka</h2>
+      <div className="space-y-4">
+        {pustaka.map(item => (
+          <a key={item.id} href={item.link} target="_blank" rel="noreferrer" className="flex items-center justify-between bg-white p-6 rounded-[30px] border border-gray-100 hover:border-green-300 transition-all shadow-sm active:scale-95">
+            <div className="flex items-center gap-6">
+              <div className="bg-green-700 p-4 rounded-2xl text-white shadow-lg">
+                <Book size={24} />
+              </div>
+              <div>
+                <span className="block text-sm font-black text-gray-800 uppercase tracking-tighter leading-none mb-1">{item.judul}</span>
+                <span className="text-[9px] text-gray-400 font-bold uppercase tracking-widest">Digital Archive</span>
+              </div>
+            </div>
+            <ExternalLink size={20} className="text-gray-200" />
+          </a>
+        ))}
+        {pustaka.length === 0 && <div className="py-20 text-center text-gray-300 font-bold uppercase tracking-widest text-[10px]">Data Belum Tersedia</div>}
+      </div>
+    </div>
+  );
+}
+
+/* --- ADMIN DASHBOARD --- */
+
+function ScreenAdmin({ data, loggedIn, setLoggedIn, refresh }) {
+  const [pass, setPass] = useState('');
+  const [showEditor, setShowEditor] = useState(null);
+
+  if (!loggedIn) return (
+    <div className="flex flex-col items-center justify-center h-full p-10 text-center">
+      <div className="bg-white p-12 rounded-[60px] shadow-2xl border border-gray-50 w-full relative overflow-hidden">
+        <div className="w-20 h-20 bg-green-700 rounded-[30px] flex items-center justify-center mx-auto mb-10 text-white shadow-2xl rotate-6">
+           <Settings size={44} />
+        </div>
+        <h2 className="text-2xl font-black mb-2 uppercase tracking-tighter">Gerbang Hijau</h2>
+        <p className="text-[10px] text-gray-400 font-black uppercase tracking-[0.3em] mb-10">Restricted Area</p>
+        
+        <input 
+          type="password" 
+          placeholder="PASSWORD" 
+          className="w-full p-5 bg-gray-50 border border-gray-100 rounded-[25px] mb-4 text-center font-black tracking-[0.8em] outline-none focus:ring-4 focus:ring-green-600/10 transition-all" 
+          value={pass} 
+          onChange={e => setPass(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && (pass === 'yakusastaikha' ? setLoggedIn(true) : alert('Ditolak!'))}
+        />
+        <button 
+          onClick={() => pass === 'yakusastaikha' ? setLoggedIn(true) : alert('Ditolak!')} 
+          className="w-full bg-green-700 text-white p-5 rounded-[25px] font-black uppercase tracking-widest shadow-xl active:scale-95 hover:bg-green-800 transition-all"
+        >
+          Masuk Sekarang
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="p-8 pb-32">
+      <div className="flex justify-between items-center mb-10">
+        <div>
+          <h2 className="text-3xl font-black uppercase tracking-tighter">Dashboard</h2>
+          <p className="text-[10px] text-green-600 font-black uppercase tracking-[0.4em]">Yakusa Center</p>
+        </div>
+        <button onClick={() => setLoggedIn(false)} className="bg-red-50 text-red-500 p-4 rounded-[20px] active:scale-90 transition-all"><X size={20}/></button>
+      </div>
+
+      <div className="grid grid-cols-2 gap-5 mb-12">
+        <AdminCard icon={<Newspaper size={24}/>} label="Warta" count={data.berita.length} onClick={() => setShowEditor('berita')} />
+        <AdminCard icon={<Users size={24}/>} label="Struktur" count={data.pengurus.length} onClick={() => setShowEditor('pengurus')} />
+        <AdminCard icon={<BookOpen size={24}/>} label="Arsip" count={data.pustaka.length} onClick={() => setShowEditor('pustaka')} />
+        <AdminCard icon={<Info size={24}/>} label="Profil" count={5} onClick={() => setShowEditor('konten')} />
+      </div>
+
+      {showEditor && (
+        <EditorOverlay 
+          type={showEditor} 
+          data={data} 
+          close={() => setShowEditor(null)} 
+          refresh={refresh} 
+        />
+      )}
+    </div>
+  );
+}
+
+function AdminCard({ icon, label, count, onClick }) {
+  return (
+    <button onClick={onClick} className="bg-white p-8 rounded-[45px] border border-gray-100 shadow-sm flex flex-col items-center text-center gap-4 active:scale-95 transition-all hover:shadow-xl group">
+      <div className="bg-green-50 p-6 rounded-[28px] text-green-700 group-hover:bg-green-700 group-hover:text-white transition-colors">{icon}</div>
+      <div>
+        <span className="block text-xs font-black uppercase tracking-tighter text-gray-800 mb-1">{label}</span>
+        <span className="text-[10px] text-gray-300 font-black uppercase tracking-widest">{count} Entri</span>
+      </div>
+    </button>
+  );
+}
+
+/* --- EDITOR COMPONENT (MODAL) --- */
+
+function EditorOverlay({ type, data, close, refresh }) {
+  const [loading, setLoading] = useState(false);
+  const [form, setForm] = useState({});
+  const fileRef = useRef();
+
+  // Handle Save Berita
+  const saveBerita = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      let finalImg = form.gambar;
+      if (fileRef.current?.files[0]) {
+        finalImg = await uploadImage(fileRef.current.files[0], 'berita');
+      }
+
+      const payload = {
+        judul: form.judul,
+        isi: form.isi,
+        penulis: form.penulis || 'Admin',
+        tanggal: form.tanggal || new Date().toISOString().split('T')[0],
+        gambar: finalImg
+      };
+
+      if (form.id) {
+        await supabase.from('berita').update(payload).eq('id', form.id);
+      } else {
+        await supabase.from('berita').insert([payload]);
+      }
+      refresh();
+      close();
+    } catch (err) { alert(err.message); } finally { setLoading(false); }
+  };
+
+  // Handle Save Pengurus
+  const savePengurus = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      let finalImg = form.foto;
+      if (fileRef.current?.files[0]) {
+        finalImg = await uploadImage(fileRef.current.files[0], 'pengurus');
+      }
+
+      const payload = {
+        nama: form.nama,
+        jabatan: form.jabatan,
+        foto: finalImg,
+        periode: form.periode
+      };
+
+      if (form.id) {
+        await supabase.from('pengurus').update(payload).eq('id', form.id);
+      } else {
+        await supabase.from('pengurus').insert([payload]);
+      }
+      refresh();
+      close();
+    } catch (err) { alert(err.message); } finally { setLoading(false); }
+  };
+
+  // Handle Save Konten Organisasi
+  const saveKonten = async (e, kategori) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      // Cari apakah kategori sudah ada
+      const { data: existing } = await supabase.from('konten').select('id').eq('kategori', kategori).single();
+      
+      if (existing) {
+        await supabase.from('konten').update({ isi: form[kategori] }).eq('kategori', kategori);
+      } else {
+        await supabase.from('konten').insert([{ kategori, isi: form[kategori] }]);
+      }
+      refresh();
+      alert('Tersimpan!');
+    } catch (err) { alert(err.message); } finally { setLoading(false); }
+  };
+
+  const deleteItem = async (table, id) => {
+    if (!confirm('Hapus data ini secara permanen?')) return;
+    setLoading(true);
+    try {
+      await supabase.from(table).delete().eq('id', id);
+      refresh();
+    } catch (err) { alert(err.message); } finally { setLoading(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/70 backdrop-blur-xl z-[60] flex items-end">
+      <div className="bg-white w-full max-w-md mx-auto rounded-t-[60px] h-[94vh] flex flex-col p-10 animate-in slide-in-from-bottom duration-500 shadow-2xl relative">
+        
+        {/* Modal Header */}
+        <div className="flex justify-between items-center mb-10">
+          <h3 className="font-black uppercase tracking-[0.4em] text-[10px] text-green-800">Manajer {type}</h3>
+          <button onClick={close} className="bg-gray-100 p-4 rounded-full text-gray-400 hover:text-red-500 transition-all"><X size={20}/></button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto pb-10 custom-scrollbar px-1">
+          
+          {/* FORM BERITA */}
+          {type === 'berita' && (
+            <div className="space-y-12">
+              <form onSubmit={saveBerita} className="space-y-6">
+                <Input label="Judul Warta" value={form.judul} onChange={v => setForm({...form, judul: v})} />
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black text-gray-400 uppercase ml-4 tracking-widest">Konten Narasi</label>
+                  <textarea 
+                    className="w-full p-6 bg-gray-50 border border-gray-100 rounded-[35px] text-[13px] font-medium min-h-[200px] outline-none focus:ring-4 focus:ring-green-600/5 transition-all"
+                    value={form.isi} onChange={e => setForm({...form, isi: e.target.value})}
+                    placeholder="Tuliskan berita di sini..."
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <Input label="Penulis" value={form.penulis} onChange={v => setForm({...form, penulis: v})} />
+                  <Input label="Tanggal" type="date" value={form.tanggal} onChange={v => setForm({...form, tanggal: v})} />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black text-gray-400 uppercase ml-4 tracking-widest">Gambar Utama</label>
+                  <div className="relative group">
+                    <input type="file" ref={fileRef} className="absolute inset-0 opacity-0 cursor-pointer z-10" accept="image/*" />
+                    <div className="p-10 bg-gray-50 border-2 border-dashed border-gray-200 rounded-[35px] flex flex-col items-center justify-center gap-3 group-hover:bg-green-50 group-hover:border-green-200 transition-all">
+                       <Upload size={32} className="text-gray-300 group-hover:text-green-600" />
+                       <span className="text-[10px] font-black text-gray-400 uppercase group-hover:text-green-700">Pilih atau Seret Foto</span>
+                    </div>
+                  </div>
+                </div>
+                <button disabled={loading} className="w-full bg-green-700 text-white p-6 rounded-[35px] font-black uppercase tracking-[0.2em] text-xs shadow-2xl active:scale-95 transition-all disabled:opacity-50">
+                  {loading ? 'SINKRONISASI...' : 'TERBITKAN WARTA'}
+                </button>
+              </form>
+
+              <div className="space-y-4 pt-10 border-t border-gray-100">
+                <h4 className="text-[10px] font-black uppercase text-gray-300 tracking-[0.4em] text-center mb-6 underline">Daftar Posting</h4>
+                {data.berita.map(b => (
+                  <div key={b.id} className="bg-white p-5 rounded-[25px] border border-gray-50 shadow-sm flex items-center justify-between group">
+                    <span className="text-[11px] font-black truncate max-w-[150px] uppercase tracking-tighter">{b.judul}</span>
+                    <div className="flex gap-2">
+                       <button onClick={() => setForm(b)} className="p-3 bg-blue-50 text-blue-600 rounded-2xl active:scale-90 transition-all"><Edit size={16}/></button>
+                       <button onClick={() => deleteItem('berita', b.id)} className="p-3 bg-red-50 text-red-500 rounded-2xl active:scale-90 transition-all"><Trash2 size={16}/></button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* FORM PENGURUS */}
+          {type === 'pengurus' && (
+            <div className="space-y-12">
+              <form onSubmit={savePengurus} className="space-y-6">
+                <Input label="Nama Lengkap" value={form.nama} onChange={v => setForm({...form, nama: v})} />
+                <Input label="Jabatan" value={form.jabatan} onChange={v => setForm({...form, jabatan: v})} />
+                <Input label="Periode" value={form.periode} onChange={v => setForm({...form, periode: v})} placeholder="2024-2025" />
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black text-gray-400 uppercase ml-4 tracking-widest">Foto Profil</label>
+                  <input type="file" ref={fileRef} className="w-full p-4 bg-gray-50 rounded-[25px] text-[10px] font-bold" />
+                </div>
+                <button disabled={loading} className="w-full bg-green-700 text-white p-6 rounded-[35px] font-black uppercase tracking-widest text-xs shadow-xl active:scale-95 transition-all">
+                   SIMPAN PENGURUS
+                </button>
+              </form>
+
+              <div className="space-y-3">
+                {data.pengurus.map(p => (
+                  <div key={p.id} className="flex items-center gap-4 p-4 bg-gray-50 rounded-[30px] border border-white shadow-sm">
+                    <img src={p.foto} className="w-12 h-12 rounded-full object-cover shadow-md" alt="f" />
+                    <div className="flex-1">
+                       <span className="block text-[11px] font-black uppercase tracking-tighter">{p.nama}</span>
+                       <span className="text-[9px] text-green-700 font-bold uppercase">{p.jabatan}</span>
+                    </div>
+                    <button onClick={() => deleteItem('pengurus', p.id)} className="p-3 text-red-400 hover:text-red-600"><Trash2 size={18}/></button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* FORM PUSTAKA */}
+          {type === 'pustaka' && (
+            <div className="space-y-12">
+              <form onSubmit={async (e) => {
+                e.preventDefault();
+                setLoading(true);
+                try {
+                  const payload = { judul: form.judul, link: form.link };
+                  if (form.id) await supabase.from('pustaka').update(payload).eq('id', form.id);
+                  else await supabase.from('pustaka').insert([payload]);
+                  refresh(); close();
+                } catch (err) { alert(err.message); } finally { setLoading(false); }
+              }} className="space-y-6">
+                <Input label="Judul Arsip" value={form.judul} onChange={v => setForm({...form, judul: v})} />
+                <Input label="Link Google Drive / URL" value={form.link} onChange={v => setForm({...form, link: v})} />
+                <button className="w-full bg-green-700 text-white p-6 rounded-[35px] font-black uppercase tracking-widest text-xs shadow-xl">SIMPAN ARSIP</button>
+              </form>
+              <div className="space-y-3">
+                {data.pustaka.map(i => (
+                  <div key={i.id} className="flex justify-between p-5 bg-white border border-gray-100 rounded-3xl shadow-sm">
+                    <span className="text-[11px] font-black uppercase">{i.judul}</span>
+                    <button onClick={() => deleteItem('pustaka', i.id)} className="text-red-400"><Trash2 size={18}/></button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* FORM KONTEN PROFIL */}
+          {type === 'konten' && (
+            <div className="space-y-10">
+              {['sejarah', 'ndp', 'profil', 'kontak', 'alamat'].map(kat => (
+                <div key={kat} className="bg-gray-50 p-8 rounded-[40px] border border-gray-100 shadow-inner">
+                  <h4 className="text-[10px] font-black uppercase tracking-[0.4em] text-green-700 mb-6">{kat}</h4>
+                  <textarea 
+                    className="w-full p-6 bg-white border border-gray-50 rounded-[30px] text-xs font-medium min-h-[150px] outline-none mb-6 shadow-sm"
+                    value={form[kat] || data.konten[kat] || ''}
+                    onChange={e => setForm({...form, [kat]: e.target.value})}
+                    placeholder={`Isi deskripsi ${kat}...`}
+                  />
+                  <button 
+                    onClick={(e) => saveKonten(e, kat)}
+                    className="flex items-center gap-3 bg-green-700 text-white px-8 py-4 rounded-full font-black text-[10px] uppercase tracking-widest shadow-xl active:scale-95 transition-all"
+                  >
+                    <Save size={16}/> Simpan {kat}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Input({ label, value, onChange, type = "text", placeholder = "" }) {
+  return (
+    <div className="space-y-2">
+      <label className="text-[10px] font-black text-gray-400 uppercase ml-4 tracking-[0.3em]">{label}</label>
+      <input 
+        type={type}
+        className="w-full p-5 bg-gray-50 border border-gray-100 rounded-[25px] text-[13px] font-black outline-none focus:ring-4 focus:ring-green-600/5 transition-all shadow-sm"
+        value={value || ''}
+        onChange={e => onChange(e.target.value)}
+        placeholder={placeholder || `Entri ${label.toLowerCase()}...`}
+      />
+    </div>
+  );
+}
